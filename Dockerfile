@@ -18,7 +18,7 @@
 # Choose the Linux distribution that best fits your environment and standards.
 ###############################################################################
 
-FROM fedora:42
+FROM fedora:45
 
 ###############################################################################
 # System packages and runtime dependencies
@@ -26,7 +26,7 @@ FROM fedora:42
 
 RUN dnf update -y \
     && dnf install -y --setopt=tsflags=nodocs \
-    java-21-openjdk \
+    java-25-openjdk \
     \
     # LibreOffice requirements
     cairo \
@@ -42,6 +42,7 @@ RUN dnf update -y \
     curl \
     unzip \
     wget \
+    && java -version \
     && dnf clean all
 
 ###############################################################################
@@ -57,8 +58,20 @@ RUN dnf install -y --setopt=tsflags=nodocs \
 
 # Use the community mscorefonts installer for Microsoft core fonts,
 # since these are not provided directly as standard Linux packages.
-RUN dnf install -y \
-    https://downloads.sourceforge.net/project/mscorefonts2/rpms/msttcore-fonts-installer-2.6-1.noarch.rpm \
+# This legacy RPM lacks digest metadata expected by newer Fedora versions.
+# Verify the downloaded RPM against the pinned SHA-256 before using --nodigest
+# to skip RPM's package-digest checks; a checksum mismatch stops installation.
+ARG MSCORE_FONTS_RPM_SHA256="55d7f3a86533225634ff3ea2384b4356d9665a29cc7eeacff16602a1714afbb4"
+
+RUN curl --fail --location \
+    -o msttcore-fonts-installer.rpm \
+    "https://downloads.sourceforge.net/project/mscorefonts2/rpms/msttcore-fonts-installer-2.6-1.noarch.rpm" \
+    && { echo "${MSCORE_FONTS_RPM_SHA256}  msttcore-fonts-installer.rpm" \
+    | sha256sum -c - || { echo "ERROR: SHA-256 checksum failed for msttcore-fonts-installer.rpm." >&2; exit 1; }; } \
+    # msttcore-fonts-installer dependency
+    && dnf install -y xorg-x11-font-utils \
+    && rpm -i --nodigest --nosignature msttcore-fonts-installer.rpm \
+    && rm -f msttcore-fonts-installer.rpm \
     && dnf clean all
 
 # mscorefonts2 does not currently install cambria.ttc
@@ -75,13 +88,17 @@ ENV LIBREOFFICE_VERSION=7.5.9.2
 ENV LIBREOFFICE_MIRROR=https://s3.us-west-2.amazonaws.com/com.docmosis.public.download.archive/downloads/libreoffice/
 ENV LIBREOFFICE_ARCHIVE=LibreOffice_${LIBREOFFICE_VERSION}_Linux_x86-64_Collabora-Build.rpm.tar.gz
 
+# Verify the archive before extraction because RPM package-digest checks are skipped.
+ARG LIBREOFFICE_ARCHIVE_SHA256="c2475389f88db20a3cbfc5bb809ff1a4e92f2a7e5cb7b226dc3a2762d49a491f"
+
 RUN wget --show-progress ${LIBREOFFICE_MIRROR}${LIBREOFFICE_ARCHIVE} \
+    && { echo "${LIBREOFFICE_ARCHIVE_SHA256}  ${LIBREOFFICE_ARCHIVE}" \
+    | sha256sum -c - || { echo "ERROR: SHA-256 checksum failed for ${LIBREOFFICE_ARCHIVE}." >&2; exit 1; }; } \
     && tar -xf ${LIBREOFFICE_ARCHIVE} \
     && cd LibreOffice_*_Linux_x86-64_rpm/RPMS \
     && (rm -f *integ* || true) \
     && (rm -f *desk* || true) \
-    && dnf install -y --setopt=tsflags=nodocs *.rpm \
-    && dnf clean all \
+    && rpm --install --excludedocs --nodigest --nosignature  *.rpm \
     && cd ../.. \
     && rm -rf LibreOffice_*_Linux_x86-64_rpm \
     && rm -f LibreOffice_*_Linux_x86-64_rpm.tar.gz \
@@ -104,7 +121,7 @@ WORKDIR /home/docmosis
 # Tornado application
 ###############################################################################
 
-ENV DOCMOSIS_VERSION=2.11.4
+ENV DOCMOSIS_VERSION=2.12.0
 
 RUN DOCMOSIS_VERSION_SHORT=$(echo $DOCMOSIS_VERSION | cut -f1 -d_) \
     && wget --show-progress https://resources.docmosis.com/SoftwareDownloads/Tornado/${DOCMOSIS_VERSION_SHORT}/docmosisTornado${DOCMOSIS_VERSION}.zip \
